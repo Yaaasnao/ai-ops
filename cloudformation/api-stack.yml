@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'API Gateway Stack for AI Agent Application'
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: 'ai-agent-app'
+
+Resources:
+  # Security Group for VPC LINK
+  VPCLINKSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Greeter VPC Link
+      VpcId: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 10.0.0.0/16
+  # VPC Link for API Gateway
+  VPCLink:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: !Sub '${ProjectName}-vpc-link'
+      SubnetIds:
+        - !ImportValue
+            Fn::Sub: '${ProjectName}-private-subnet-id'
+        - !ImportValue
+            Fn::Sub: '${ProjectName}-private-subnet-2-id'
+      SecurityGroupIds:
+        - !Ref VPCLINKSecurityGroup
+
+  # API Gateway HTTP API
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${ProjectName}-api'
+      Description: 'API Gateway for AI Agent Slack Integration'
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowCredentials: false
+        AllowHeaders:
+          - '*'
+        AllowMethods:
+          - '*'
+        AllowOrigins:
+          - '*'
+
+  # Integration with ALB
+  GreeterIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !ImportValue
+        Fn::Sub: '${ProjectName}-greeter-alb-listener-arn'
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref VPCLink
+      PayloadFormatVersion: '1.0'
+
+  # Routes
+  SlackEventsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /slack/events'
+      Target: !Sub 'integrations/${GreeterIntegration}'
+
+  SlackInteractiveRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /slack/interactive'
+      Target: !Sub 'integrations/${GreeterIntegration}'
+
+  HealthCheckRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /health'
+      Target: !Sub 'integrations/${GreeterIntegration}'
+
+  # Stage
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: prod
+      AutoDeploy: true
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiLogGroup.Arn
+        Format: '$context.requestId $context.requestTime $context.httpMethod $context.routeKey $context.status $context.responseLength'
+
+  # CloudWatch Log Group for API Gateway
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/${ProjectName}'
+      RetentionInDays: 7
+
+Outputs:
+  ApiGatewayUrl:
+    Description: API Gateway URL
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
+    Export:
+      Name: !Sub '${ProjectName}-api-url'
+
+  SlackWebhookUrl:
+    Description: Slack Webhook URL
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/prod/slack/events'
+    Export:
+      Name: !Sub '${ProjectName}-slack-webhook-url'

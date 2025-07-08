@@ -1,0 +1,37 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ECS Stack for AI Agent Application'
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: 'ai-agent-app'
+
+Resources:
+  AIAgentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${ProjectName}-ai-agent'
+      RetentionInDays: 7
+  GreeterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${ProjectName}-greeter'
+      RetentionInDays: 7
+
+Outputs:
+  AIAgentLogGroupName:
+    Description: 'Log Group Name for AI Agent'
+    Value: !Ref AIAgentLogGroup
+    Export:
+      Name: !Sub '${ProjectName}-ai-agent-log-group'
+  GreeterLogGroupName:
+    Description: 'Log Group Name for Greeter'
+    Value: !Ref GreeterLogGroup
+    Export:
+      Name: !Sub '${ProjectName}-greeter-log-group'
+  AIAgentLogGroupArn:
+    Description: 'ARN of the AI Agent Log Group'
+    Value: !GetAtt AIAgentLogGroup.Arn
+  GreeterLogGroupArn:
+    Description: 'ARN of the Greeter Log Group'
+    Value: !GetAtt GreeterLogGroup.Arn

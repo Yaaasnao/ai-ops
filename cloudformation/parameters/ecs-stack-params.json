@@ -1,0 +1,26 @@
+[
+  {
+    "ParameterKey": "ProjectName",
+    "ParameterValue": "ai-agent-app"
+  },
+  {
+    "ParameterKey": "EKSClusterName",
+    "ParameterValue": "my-eks-cluster"
+  },
+  {
+    "ParameterKey": "AIAgentImageUri",
+    "ParameterValue": "812817829260.dkr.ecr.ap-northeast-1.amazonaws.com/ai-agent-app/ai-agent:latest"
+  },
+  {
+    "ParameterKey": "GreeterImageUri",
+    "ParameterValue": "812817829260.dkr.ecr.ap-northeast-1.amazonaws.com/ai-agent-app/greeter:latest"
+  },
+  {
+    "ParameterKey": "SlackBotTokenParameter",
+    "ParameterValue": "/ai-agent-app/slack/bot-token"
+  },
+  {
+    "ParameterKey": "SlackSigningSecretParameter",
+    "ParameterValue": "/ai-agent-app/slack/signing-secret"
+  }
+]

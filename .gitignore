@@ -1,0 +1,85 @@
+# Credentials and secrets
+.env
+.env.local
+.env.production
+.env.staging
+*.key
+*.pem
+authorized_users.json
+
+# AWS credentials
+.aws/
+aws-credentials
+credentials.json
+
+# Slack tokens and secrets (actual values - examples are OK)
+slack-bot-token
+slack-signing-secret
+
+# Build artifacts
+greeter/greeter
+greeter/slack-bot
+ai-agent/__pycache__/
+ai-agent/*.pyc
+*.log
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Docker
+.dockerignore
+
+# Terraform state files (if any)
+*.tfstate
+*.tfstate.backup
+.terraform/
+
+# Backup files
+*.backup
+*.bak
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Node modules (if any frontend is added)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+
+# Image files (keep arch.png and image.png as they're documentation)
+# *.png
+# *.jpg
+# *.jpeg
+# *.gif

@@ -1,0 +1,108 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Database Stack for AI Agent Application'
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: 'ai-agent-app'
+
+Resources:
+  # DynamoDB Table
+  ConversationTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ProjectName}-conversations'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: thread_hash
+          AttributeType: S
+        - AttributeName: received_at
+          AttributeType: N
+      KeySchema:
+        - AttributeName: thread_hash
+          KeyType: HASH
+        - AttributeName: received_at
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-conversations-table'
+
+  # ECR Repositories
+  AIAgentRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${ProjectName}/ai-agent'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep last 10 images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 10
+                },
+                "action": {
+                  "type": "expire"
+                }
+              }
+            ]
+          }
+
+  GreeterRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${ProjectName}/greeter'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep last 10 images",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 10
+                },
+                "action": {
+                  "type": "expire"
+                }
+              }
+            ]
+          }
+
+Outputs:
+  ConversationTableName:
+    Description: DynamoDB Conversation Table Name
+    Value: !Ref ConversationTable
+    Export:
+      Name: !Sub '${ProjectName}-conversation-table-name'
+
+  ConversationTableArn:
+    Description: DynamoDB Conversation Table ARN
+    Value: !GetAtt ConversationTable.Arn
+    Export:
+      Name: !Sub '${ProjectName}-conversation-table-arn'
+
+  AIAgentRepositoryUri:
+    Description: AI Agent ECR Repository URI
+    Value: !GetAtt AIAgentRepository.RepositoryUri
+    Export:
+      Name: !Sub '${ProjectName}-ai-agent-repo-uri'
+
+  GreeterRepositoryUri:
+    Description: Greeter ECR Repository URI
+    Value: !GetAtt GreeterRepository.RepositoryUri
+    Export:
+      Name: !Sub '${ProjectName}-greeter-repo-uri'

@@ -1,0 +1,422 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ECS Stack for AI Agent Application'
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: 'ai-agent-app'
+  EKSClusterName:
+    Type: String
+    Default: 'my-eks-cluster'
+  AIAgentImageUri:
+    Type: String
+    Description: 'AI Agent Docker Image URI'
+  GreeterImageUri:
+    Type: String
+    Description: 'Greeter Docker Image URI'
+  SlackBotTokenParameter:
+    Type: String
+    Description: 'Slack Bot Token Parameter Store Path or ARN'
+    Default: '/ai-agent-app/slack/bot-token'
+  SlackSigningSecretParameter:
+    Type: String
+    Description: 'Slack Signing Secret Parameter Store Path or ARN'
+    Default: '/ai-agent-app/slack/signing-secret'
+
+Resources:
+  # Application Load Balancer for Greeter Service
+  GreeterALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub '${ProjectName}-greeter-alb'
+      Type: application
+      Scheme: internal
+      Subnets:
+        - !ImportValue
+            Fn::Sub: '${ProjectName}-private-subnet-id'
+        - !ImportValue
+            Fn::Sub: '${ProjectName}-private-subnet-2-id'
+      SecurityGroups:
+        - !Ref ALBSecurityGroup
+
+  # Security Group for ALB
+  ALBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Greeter ALB
+      VpcId: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 10.0.0.0/16
+
+  # Target Group for Greeter Service
+  GreeterTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${ProjectName}-greeter-tg'
+      Port: 8080
+      Protocol: HTTP
+      VpcId: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+      TargetType: ip
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 30
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+
+  # ALB Listener
+  GreeterALBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      DefaultActions:
+        - Type: forward
+          ForwardConfig:
+            TargetGroups:
+              - TargetGroupArn: !Ref GreeterTargetGroup
+                Weight: 100
+      LoadBalancerArn: !Ref GreeterALB
+      Port: 80
+      Protocol: HTTP
+
+  # ECS Cluster
+  ECSCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub '${ProjectName}-cluster'
+      CapacityProviders:
+        - FARGATE
+        - FARGATE_SPOT
+      DefaultCapacityProviderStrategy:
+        - CapacityProvider: FARGATE
+          Weight: 1
+
+  # Cloud Map Namespace
+  ServiceDiscoveryNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: !Sub '${ProjectName}.local'
+      Vpc: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+
+  # Cloud Map Service for Greeter
+  GreeterServiceDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: greeter
+      DnsConfig:
+        DnsRecords:
+          - Type: A
+            TTL: 60
+        NamespaceId: !Ref ServiceDiscoveryNamespace
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+
+  # IAM Roles
+  ECSTaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ECRAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: '*'
+  AIAgentTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AIAgentPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource: !ImportValue
+                  Fn::Sub: '${ProjectName}-conversation-table-arn'
+              - Effect: Allow
+                Action:
+                  - eks:DescribeCluster
+                  - eks:ListClusters
+                  - eks:DescribeNodegroup
+                  - eks:ListNodegroups
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - sts:GetCallerIdentity
+                Resource: '*'
+  GreeterTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: GreeterPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !ImportValue
+                  Fn::Sub: '${ProjectName}-conversation-table-arn'
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                Resource: 
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SlackBotTokenParameter}'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SlackSigningSecretParameter}'
+  AIAgentSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for AI Agent
+      VpcId: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          SourceSecurityGroupId: !Ref GreeterSecurityGroup
+  GreeterSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Greeter
+      VpcId: !ImportValue
+        Fn::Sub: '${ProjectName}-vpc-id'
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref ALBSecurityGroup
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 10.0.0.0/16
+  AIAgentTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${ProjectName}-ai-agent'
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      Cpu: 1024
+      Memory: 2048
+      ExecutionRoleArn: !GetAtt ECSTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt AIAgentTaskRole.Arn
+      ContainerDefinitions:
+        - Name: ai-agent
+          Image: !Ref AIAgentImageUri
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          Environment:
+            - Name: EKS_CLUSTER_NAME
+              Value: !Ref EKSClusterName
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: DYNAMODB_TABLE_NAME
+              Value: !ImportValue
+                Fn::Sub: '${ProjectName}-conversation-table-name'
+            - Name: PORT
+              Value: '8000'
+            - Name: AGENT_MODEL
+              Value: 'apac.anthropic.claude-3-5-sonnet-20240620-v1:0'
+            - Name: CALLBACK_URL
+              Value: !Sub 'http://greeter.${ProjectName}.local:8080/slack/agent-callback'
+            - Name: LOG_LEVEL
+              Value: 'INFO'
+            - Name: DEBUG
+              Value: 'false'
+            - Name: TIMEOUT
+              Value: '30.0'
+            - Name: 'AWS_DEFAULT_REGION'
+              Value: !Ref AWS::Region
+            - Name: 'AWS_REGION'
+              Value: !Ref AWS::Region
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !ImportValue 
+                Fn::Sub: '${ProjectName}-ai-agent-log-group'
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ecs
+  GreeterTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${ProjectName}-greeter'
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      Cpu: 512
+      Memory: 1024
+      ExecutionRoleArn: !GetAtt ECSTaskExecutionRole.Arn
+      TaskRoleArn: !GetAtt GreeterTaskRole.Arn
+      ContainerDefinitions:
+        - Name: greeter
+          Image: !Ref GreeterImageUri
+          PortMappings:
+            - ContainerPort: 8080
+              Protocol: tcp
+          Environment:
+            - Name: AGENT_BACKEND_URL
+              Value: !Sub 'http://ai-agent.${ProjectName}.local:8000'
+            - Name: AGENT_BACKEND_PATH
+              Value: '/analyze'
+            - Name: DYNAMODB_TABLE_NAME
+              Value: !ImportValue
+                Fn::Sub: '${ProjectName}-conversation-table-name'
+            - Name: PORT
+              Value: '8080'
+            - Name: DEBUG
+              Value: 'false'
+            - Name: CONVERSATION_DURATION
+              Value: '3600'
+            - Name: SLACK_BOT_TOKEN
+              Value: !Ref SlackBotTokenParameter
+            - Name: SLACK_SIGNING_SECRET
+              Value: !Ref SlackSigningSecretParameter
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !ImportValue
+                Fn::Sub: '${ProjectName}-greeter-log-group'
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ecs
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - curl -f http://localhost:8080/health || exit 1
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+  AIAgentService:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: !Sub '${ProjectName}-ai-agent'
+      Cluster: !Ref ECSCluster
+      TaskDefinition: !Ref AIAgentTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          SecurityGroups:
+            - !Ref AIAgentSecurityGroup
+          Subnets:
+            - !ImportValue
+                Fn::Sub: '${ProjectName}-private-subnet-id'
+          AssignPublicIp: DISABLED
+      ServiceRegistries:
+        - RegistryArn: !GetAtt AIAgentServiceDiscovery.Arn
+
+  AIAgentServiceDiscovery:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: ai-agent
+      DnsConfig:
+        DnsRecords:
+          - Type: A
+            TTL: 60
+        NamespaceId: !Ref ServiceDiscoveryNamespace
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+  GreeterService:
+    Type: AWS::ECS::Service
+    DependsOn: GreeterALBListener
+    Properties:
+      ServiceName: !Sub '${ProjectName}-greeter'
+      Cluster: !Ref ECSCluster
+      TaskDefinition: !Ref GreeterTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          SecurityGroups:
+            - !Ref GreeterSecurityGroup
+          Subnets:
+            - !ImportValue
+                Fn::Sub: '${ProjectName}-private-subnet-id'
+            - !ImportValue
+                Fn::Sub: '${ProjectName}-private-subnet-2-id'
+          AssignPublicIp: DISABLED
+      ServiceRegistries:
+        - RegistryArn: !GetAtt GreeterServiceDiscovery.Arn
+      LoadBalancers:
+        - ContainerName: greeter
+          ContainerPort: 8080
+          TargetGroupArn: !Ref GreeterTargetGroup
+
+Outputs:
+  ECSClusterName:
+    Description: ECS Cluster Name
+    Value: !Ref ECSCluster
+    Export:
+      Name: !Sub '${ProjectName}-ecs-cluster-name'
+
+  GreeterServiceDiscoveryArn:
+    Description: Greeter Service Discovery ARN
+    Value: !GetAtt GreeterServiceDiscovery.Arn
+    Export:
+      Name: !Sub '${ProjectName}-greeter-service-discovery-arn'
+
+  GreeterALBListenerArn:
+    Description: Greeter ALB Listener ARN
+    Value: !Ref GreeterALBListener
+    Export:
+      Name: !Sub '${ProjectName}-greeter-alb-listener-arn'
+
+  GreeterALBDNSName:
+    Description: Greeter ALB DNS Name
+    Value: !GetAtt GreeterALB.DNSName
+    Export:
+      Name: !Sub '${ProjectName}-greeter-alb-dns-name'
+
+  GreeterTargetGroupArn:
+    Description: Greeter Target Group ARN
+    Value: !Ref GreeterTargetGroup
+    Export:
+      Name: !Sub '${ProjectName}-greeter-target-group-arn'
